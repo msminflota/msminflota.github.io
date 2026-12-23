@@ -29,3 +29,5 @@ Este repo es PÚBLICO (GitHub Pages): nunca subir claves secretas (service_role,
 
 ## Publicar
 Commit + push a `main` (GitHub Pages publica solo, en 1–2 min). Verifica en https://msminflota.github.io que cargue la versión nueva.
+Mudanza a https://flota.gmrlabs.cl (dic-2026): la dirección nueva la sirve el repo `moghart/flota-msmin` (dominio propio, DNS CNAME flota → moghart.github.io).
+Publica el mismo cambio en los dos repos. msminflota.github.io NO lleva dominio propio: sigue sirviendo la app y la página salta sola a la nueva dirección (`irADireccionNueva`) cuando no hay checks pendientes.
