@@ -1416,7 +1416,18 @@ async function sincronizar() {
       catch (e) { if (esErrRed(e)) break; console.warn("Check pendiente rechazado", e); }
     }
   } finally { S._sync = false; }
+  if (!pendientes().length) irADireccionNueva();
   if (subidos) { toast(`${subidos} check${subidos > 1 ? "s" : ""} guardado${subidos > 1 ? "s" : ""} sin conexión ya se enviaron`); await cargar(true); }
+}
+// Cambio de dirección: la app se mudó a flota.gmrlabs.cl. Desde la dirección antigua se pasa sola a la nueva,
+// pero solo cuando no quedan checks sin enviar en este teléfono y la nueva dirección ya responde.
+const DIR_NUEVA = "https://flota.gmrlabs.cl/";
+async function irADireccionNueva() {
+  if (location.hostname !== "msminflota.github.io" || pendientes().length || !navigator.onLine) return;
+  try {
+    const r = await fetch(DIR_NUEVA + "manifest.webmanifest", { cache: "no-store" });
+    if (r.ok) location.replace(DIR_NUEVA + location.search + location.hash);
+  } catch {}
 }
 window.addEventListener("online", () => { S.offline = false; if (S.token) { cargar(true); sincronizar(); } else render(); });
 window.addEventListener("offline", () => { S.offline = true; softRender(); });
@@ -1531,6 +1542,7 @@ function softRender() {
   if (f && f !== "flt-q") { const el = document.getElementById(f); if (el && el.focus) el.focus(); }
 }
 function start() {
+  irADireccionNueva();
   // Enlaces que llegan por correo (recuperar clave o confirmar cuenta)
   const h = new URLSearchParams(location.hash.slice(1));
   const vieneDeEnlace = h.has("access_token");

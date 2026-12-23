@@ -10,4 +10,4 @@ Supabase → Authentication → Emails → pestaña **Templates**.
 - Subject: `Confirma tu cuenta · Flota MSMIN`
 - Body (Source): pega todo el contenido de `confirmar-cuenta.html`
 
-Presiona **Save changes** en cada uno. Los logos se cargan desde https://msminflota.github.io.
+Presiona **Save changes** en cada uno. Los logos se cargan desde https://flota.gmrlabs.cl.
