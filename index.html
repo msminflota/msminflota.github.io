@@ -422,6 +422,7 @@ const SERVER = {
     const { data, error } = await sb.from("checks").insert(fila).select(CHECK_COLS).single();
     if (error && error.code === "23505") return { ...reg, firma: true }; // ya se había subido en un intento anterior
     if (error) fallo(error);
+    avisosPorCorreo(reg, firma); // copia al conductor y alarma de mantención (en segundo plano)
     return checkDeDb(data, {});
   },
   async getFlota() { return ensureFlota(); },
@@ -448,6 +449,19 @@ const SERVER = {
     return data.usuarios.map(usuDeDb);
   }
 };
+// Correos del check: la función avisos-check manda la copia (con el PDF) al conductor y,
+// si a la camioneta le faltan AVISO_KM km o menos para la mantención, una alarma a los administradores.
+// No bloquea ni muestra errores: si falla, el check ya quedó guardado igual.
+async function avisosPorCorreo(reg, firma) {
+  try {
+    let pdf = "";
+    try { const doc = await descargarPDF(reg, { devolver: true, firma }); pdf = doc.output("datauristring"); } catch (e) { console.warn("PDF para el correo", e); }
+    const fallas = Object.entries(reg.items || {}).filter(([, s]) => esFalla(s)).map(([k, s]) => `${ITEM_NAME[k] || k} (${ESTADO_TXT[s]})`);
+    const { data, error } = await sb.functions.invoke("avisos-check", { body: { id: reg.id, pdf, fallas } });
+    if (error) throw error;
+    if (data && data.copia === "enviada") toast("Te enviamos una copia del check a tu correo");
+  } catch (e) { console.warn("Correo del check no enviado", e); }
+}
 function llamar(fn, ...args) {
   if (!["login","registrar","recuperar","nuevaClave","verificarEnlace"].includes(fn)) args = args.slice(1); // el primer argumento era el token de Apps Script
   return SERVER[fn](...args).catch(e => {
@@ -770,11 +784,12 @@ function cargarJsPDF() {
     document.head.appendChild(s);
   });
 }
-async function descargarPDF(r) {
+async function descargarPDF(r, opc = {}) {
   if (!r) return;
   let lib;
-  try { toast("Preparando PDF…"); lib = await cargarJsPDF(); } catch { toast("No se pudo cargar el generador de PDF. Revisa tu conexión."); return; }
-  let firma = r.firmaData || null;
+  if (opc.devolver) lib = await cargarJsPDF(); // para adjuntarlo al correo: sin avisos en pantalla
+  else try { toast("Preparando PDF…"); lib = await cargarJsPDF(); } catch { toast("No se pudo cargar el generador de PDF. Revisa tu conexión."); return; }
+  let firma = opc.firma || r.firmaData || null;
   if (!firma && r.firma && r.id) { try { if (!(r.id in FIRMAS)) FIRMAS[r.id] = await api("getFirma", r.id); firma = FIRMAS[r.id]; } catch {} }
   const doc = new lib.jsPDF({ unit: "mm", format: "a4" });
   const AZ = [31, 63, 149], NA = [232, 87, 30], GR = [107, 114, 128], LN = [217, 222, 232];
@@ -866,6 +881,7 @@ async function descargarPDF(r) {
   doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(...GR);
   doc.text("B = Bueno · M = Malo · N/A = No aplica · F = Falta (equipo obligatorio)", W / 2, 285, { align: "center" });
   doc.text(`Registro ${r.id || ""} · generado el ${new Date().toLocaleString("es-CL")} · Flota MSMIN`, W / 2, 289, { align: "center" });
+  if (opc.devolver) return doc;
   const f = (r.fecha || new Date().toISOString()).slice(0, 10);
   doc.save(`check-${showPat(r.patente)}-${f}.pdf`);
 }
