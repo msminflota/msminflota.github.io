@@ -207,6 +207,15 @@ tbody tr:hover td{background:var(--surface-2)}
 .kpis.kpis-4{grid-template-columns:repeat(4,minmax(0,1fr))} .kpi.k-fija{cursor:default;pointer-events:none} .kpi .k-v small{font-size:1rem;color:var(--muted)}
 @media (max-width:720px){.kpis.kpis-4{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis.kpis-4>:last-child{grid-column:auto}}
 .dias{display:flex;gap:2px} .dias i{width:9px;height:18px;border-radius:2px;background:var(--none-soft);flex:none} .dias i.si{background:var(--ok)} .dias i.fut{opacity:.35} .dias.sem i{width:6px}
+.semx{border:1px solid var(--line);border-radius:var(--r);margin-top:8px;background:var(--surface)}
+.semx>summary{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:11px 14px;cursor:pointer;list-style:none;font-size:.92rem}
+.semx>summary::-webkit-details-marker{display:none}
+.semx>summary::before{content:"▸";color:var(--muted);transition:transform .15s}.semx[open]>summary::before{transform:rotate(90deg)}
+.semx>summary .chip{margin-left:auto}.semx[open]>summary{border-bottom:1px solid var(--line)}
+.semx>.tbl-wrap,.semx>p{padding:0 14px 10px}
+.c-dia{text-align:center;padding-left:4px;padding-right:4px} .c-dia small{color:var(--muted);font-weight:400}
+.pt{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:5px;background:var(--none-soft);font-size:.75rem;font-weight:700}
+.pt.si{background:var(--ok);color:#fff} .pt.fut{opacity:.35}
 .sem-h{display:flex;gap:8px;align-items:baseline;padding:12px 0 4px;border-bottom:2px solid var(--line);font-size:.9rem} .sem-h span:last-child{margin-left:auto;font-size:.82rem;color:var(--muted)}
 .login form{width:min(400px,100%);display:flex;flex-direction:column;gap:14px;padding:24px}
 a.btn{text-decoration:none;color:inherit;display:inline-flex;align-items:center}
@@ -294,7 +303,7 @@ const S = {
   token: null, user: null, admin: false,
   flota: {}, flotaReady: false, checks: [], usuarios: [], planilla: "",
   tab: null, filtro: { faena: "", q: "", estado: "todos", foco: "" },
-  cump: { modo: "semana", sel: "", usuario: "", solo: "" },
+  cump: { modo: "semana", sel: "", usuario: "", solo: "", q: "", est: "", pat: "", abiertas: {} },
   draft: null, drawer: null, editVeh: null, sent: null, editUser: null, cargando: false
 };
 
@@ -1225,6 +1234,48 @@ function calcularConductores() {
   const regs = todosRegistros(), masViejo = regs.length >= MAX_CHECKS_ADMIN ? regs.reduce((m, r) => r.fecha < m ? r.fecha : m, regs[0].fecha) : null;
   return { R, lista, incompleto: masViejo && new Date(masViejo) > R.desde ? masViejo : null };
 }
+// Tabla por semana: cada semana se despliega con el detalle por conductor, con filtros
+function panelSemanas(R, base) {
+  const C = S.cump, q = (C.q || "").trim().toLowerCase();
+  const pats = [...new Set(base.flatMap(p => p.checks.map(r => r.patente)))].sort();
+  const semanas = [...R.semanas].reverse().filter(w => w.k <= R.hk);
+  const filasDe = w => {
+    const fin = new Date(parseD(w.k)); fin.setDate(fin.getDate() + 7);
+    let gente = base.map(p => { const ch = p.checks.filter(r => { const f = new Date(r.fecha); return f >= parseD(w.k) && f < fin && (!C.pat || r.patente === C.pat); });
+      const dias = {}; ch.forEach(r => { const d = diaKey(new Date(r.fecha)); dias[d] = (dias[d] || 0) + 1; });
+      return { p, ch, dias, fallas: ch.filter(r => nFallas(r)).length, fatiga: ch.filter(r => r.fatigaAlerta).length }; });
+    const tot = gente.length, con = gente.filter(g => g.ch.length).length, n = gente.reduce((t, g) => t + g.ch.length, 0);
+    if (q) gente = gente.filter(g => g.p.nombre.toLowerCase().includes(q) || (g.p.sap || "").includes(q));
+    if (C.est === "con") gente = gente.filter(g => g.ch.length); else if (C.est === "sin") gente = gente.filter(g => !g.ch.length);
+    else if (C.est === "prob") gente = gente.filter(g => g.fallas || g.fatiga);
+    return { gente: gente.sort((a, b) => a.ch.length - b.ch.length || a.p.nombre.localeCompare(b.p.nombre)), tot, con, n };
+  };
+  const diasSem = w => Array.from({ length: 7 }, (_, i) => { const d = parseD(w.k); d.setDate(d.getDate() + i); return diaKey(d); });
+  const LETRA = ["L","M","M","J","V","S","D"];
+  const hayFiltro = q || C.est || C.pat;
+  return `<div class="panel"><div class="panel-h"><h2>Por semana del año</h2>
+      <div class="filters">
+        <input id="cu-q" type="search" placeholder="Buscar conductor o SAP" value="${esc(C.q || "")}" aria-label="Buscar conductor">
+        <select id="cu-est" aria-label="Mostrar">${[["","Todos los conductores"],["con","Solo los que hicieron check"],["sin","Solo los que NO hicieron"],["prob","Solo con problemas o fatiga"]].map(([v, n]) => `<option value="${v}" ${(C.est || "") === v ? "selected" : ""}>${n}</option>`).join("")}</select>
+        <select id="cu-pat" aria-label="Camioneta"><option value="">Todas las camionetas</option>${pats.map(x => `<option value="${esc(x)}" ${C.pat === x ? "selected" : ""}>${esc(showPat(x))}</option>`).join("")}</select>
+        ${hayFiltro ? `<button class="btn ghost small" data-act="cump-limpiar">Quitar filtros</button>` : ""}
+        <button class="btn ghost small" data-act="cump-abrir">${semanas.every(w => (C.abiertas || {})[w.k]) ? "Cerrar todas" : "Abrir todas"}</button>
+      </div></div>
+    <p class="small muted" style="margin:0 0 8px">Toca una semana para ver el detalle de cada conductor.</p>
+    ${semanas.map(w => { const F = filasDe(w), dd = diasSem(w);
+      return `<details class="semx" data-sem="${w.k}" ${(C.abiertas || {})[w.k] ?? semanas.length === 1 ? "open" : ""}>
+      <summary><b>${esc(w.txt)}</b><span class="muted">${esc(w.rango)}</span><span class="num"><b>${F.n}</b> check${F.n === 1 ? "" : "s"}</span>
+        <span class="num">${F.con} de ${F.tot} conductores</span>${chip(F.con === F.tot ? "ok" : F.con ? "warn" : "crit", F.con === F.tot ? "Todos hicieron" : `${F.tot - F.con} sin check`)}</summary>
+      ${F.gente.length ? `<div class="tbl-wrap"><table><thead><tr><th>Conductor</th><th>Checks</th><th>Días</th>${dd.map((d, i) => `<th class="c-dia" title="${esc(fmtD(d))}">${LETRA[i]}<br><small>${+d.slice(8)}</small></th>`).join("")}<th>Camionetas</th><th>Problemas</th></tr></thead><tbody>
+        ${F.gente.map(g => `<tr data-act="ver-cond" data-u="${esc(g.p.k)}" style="cursor:pointer"><td><div class="cell2"><b>${esc(g.p.nombre)}</b><small>${g.p.sap ? "SAP " + esc(g.p.sap) : ""}</small></div></td>
+          <td class="num">${g.ch.length ? `<b>${g.ch.length}</b>` : chip("crit", "0")}</td><td class="num">${Object.keys(g.dias).length}</td>
+          ${dd.map(d => `<td class="c-dia">${g.dias[d] ? `<span class="pt si" title="${g.dias[d]} check${g.dias[d] > 1 ? "s" : ""}">${g.dias[d] > 1 ? g.dias[d] : "✓"}</span>` : `<span class="pt${d > R.hk ? " fut" : ""}"></span>`}</td>`).join("")}
+          <td><small>${[...new Set(g.ch.map(r => showPat(r.patente)))].map(esc).join(", ") || "—"}</small></td>
+          <td>${g.fallas || g.fatiga ? chip("crit", [g.fallas ? g.fallas + " con falla" : "", g.fatiga ? g.fatiga + " fatiga" : ""].filter(Boolean).join(" · ")) : g.ch.length ? chip("ok", "Ninguno") : "—"}</td></tr>`).join("")}
+      </tbody></table></div>` : `<p class="muted" style="margin:8px 0">Nadie coincide con los filtros en esta semana.</p>`}
+    </details>`; }).join("")}
+  </div>`;
+}
 function renderConductores() {
   const C = S.cump, { R, lista, incompleto } = calcularConductores();
   const sel = C.usuario && lista.find(p => p.k === C.usuario);
@@ -1277,11 +1328,7 @@ function renderConductores() {
     </table></div>
     <p class="small muted" style="margin:10px 0 0">Último check: verde si fue hoy o ayer, amarillo hasta ${CHECK_VIEJO_DIAS} días, rojo si pasó más tiempo o nunca hizo uno.</p>
   </div>
-  ${!sel && R.semanas.length > 1 ? `<div class="panel"><div class="panel-h"><h2>Por semana del año</h2><span class="small muted">de la más reciente a la más antigua</span></div>
-    <div class="tbl-wrap"><table><thead><tr><th>Semana</th><th>Fechas</th><th>Checks</th><th>Conductores con check</th><th>Sin check</th></tr></thead><tbody>${[...R.semanas].reverse().filter(w => w.k <= R.hk).map(w => {
-      const n = base.reduce((t, p) => t + (p.sem[w.k] || 0), 0), con = base.filter(p => p.sem[w.k]), sin = base.filter(p => !p.sem[w.k]);
-      return `<tr><td><b>${esc(w.txt)}</b></td><td class="muted">${esc(w.rango)}</td><td class="num"><b>${n}</b></td><td class="num">${con.length} de ${base.length}</td>
-        <td>${sin.length ? `<span class="small">${sin.slice(0, 4).map(p => esc(p.nombre)).join(", ")}${sin.length > 4 ? ` y ${sin.length - 4} más` : ""}</span>` : chip("ok", "Todos")}</td></tr>`; }).join("")}</tbody></table></div></div>` : ""}
+  ${!sel ? panelSemanas(R, base) : ""}
   ${sel ? `<div class="panel"><div class="panel-h"><h2>Checks de ${esc(sel.nombre)}</h2><button class="btn ghost small" data-act="ver-cond" data-u="">Ver todos los conductores</button></div>
     ${sel.checks.length ? `<div class="recent">${sel.checks.map((r, i) => { const m = nFallas(r), w = diaKey(lunesDe(new Date(r.fecha)));
       const cab = i === 0 || w !== diaKey(lunesDe(new Date(sel.checks[i - 1].fecha))) ? (n => `<div class="sem-h"><b>${esc(n.txt)}</b> <span class="muted">${esc(n.rango)}</span><span>${veces(sel.sem[w])}</span></div>`)(nomSemana(parseD(w))) : "";
@@ -1650,6 +1697,9 @@ document.addEventListener("click", async ev => {
   else if (a === "cump-sin") { S.cump.solo = S.cump.solo === "sin" ? "" : "sin"; render(); }
   else if (a === "ver-cond") { S.cump.usuario = t.dataset.u; S.cump.solo = ""; render(); window.scrollTo(0, 0); }
   else if (a === "cump-xls") exportarConductores();
+  else if (a === "cump-limpiar") { S.cump.q = ""; S.cump.est = ""; S.cump.pat = ""; render(); }
+  else if (a === "cump-abrir") { const ks = [...document.querySelectorAll("details.semx")].map(d => d.dataset.sem), ab = S.cump.abiertas ||= {};
+    const todas = ks.every(k => ab[k]); ks.forEach(k => ab[k] = !todas); render(); }
   else if (a === "sync") sincronizar();
   else if (a === "instalar") { const p = S.instalar; S.instalar = null; renderAvisos(); if (p) { p.prompt(); try { await p.userChoice; } catch {} } }
   else if (a === "ios-ok") { lsSet("msmin.iosOk", "1"); renderAvisos(); }
@@ -1667,6 +1717,8 @@ document.addEventListener("click", async ev => {
   }
   else if (a === "bulk") importar();
 });
+// Recordar qué semanas están abiertas (el evento toggle no burbujea: se escucha en captura)
+document.addEventListener("toggle", ev => { const d = ev.target; if (d.matches && d.matches("details.semx")) (S.cump.abiertas ||= {})[d.dataset.sem] = d.open; }, true);
 document.addEventListener("keydown", ev => {
   if (ev.key === "Escape" && S.drawer) { S.drawer = null; renderOverlay(); }
   if ((ev.key === "Enter" || ev.key === " ") && ev.target.matches(".bar-r")) { ev.preventDefault(); ev.target.click(); }
@@ -1693,10 +1745,13 @@ function revisarClaves() {
 document.addEventListener("input", async ev => {
   const id = ev.target.id;
   if (ev.target.closest(".pw")) revisarClaves();
+  if (id === "cu-q") { S.cump.q = ev.target.value; clearTimeout(S._qt); S._qt = setTimeout(() => { const y = scrollY; render(); scrollTo(0, y); const i = $("#cu-q"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250); }
   if (id === "flt-q") { S.filtro.q = ev.target.value; clearTimeout(S._qt); S._qt = setTimeout(() => { render(); const i = $("#flt-q"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250); }
 });
 document.addEventListener("change", ev => {
   if (ev.target.id === "flt-faena") { S.filtro.faena = ev.target.value; render(); }
+  if (ev.target.id === "cu-est") { S.cump.est = ev.target.value; render(); }
+  if (ev.target.id === "cu-pat") { S.cump.pat = ev.target.value; render(); }
   if (ev.target.id === "cu-per") { S.cump.sel = ev.target.value; render(); }
   if (ev.target.id === "cu-user") { S.cump.usuario = ev.target.value; S.cump.solo = ""; render(); }
   // El render se difiere: "change" puede dispararse durante el blur de otro render
