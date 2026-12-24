@@ -31,4 +31,6 @@ Este repo es PÚBLICO (GitHub Pages): nunca subir claves secretas (service_role,
 Commit + push a `main` (GitHub Pages publica solo, en 1–2 min). Verifica en https://msminflota.github.io que cargue la versión nueva.
 Mudanza a https://flota.gmrlabs.cl (dic-2026): la dirección nueva la sirve el repo `Moghart/flota-gmrlabs` (dominio propio; DNS en Cloudflare: CNAME flota → moghart.github.io, sin proxy).
 `moghart/flota-msmin` es el MISMO repo que `msminflota/msminflota.github.io` (redirección de GitHub). Publica cada cambio en los dos repos: msminflota.github.io y Moghart/flota-gmrlabs.
+Para publicar en flota-gmrlabs: `git fetch gmr main && git merge gmr/main` (trae el archivo `CNAME` que puso GitHub; no borrarlo) y luego `git push gmr HEAD:main`. El repo msminflota.github.io NO debe tener archivo CNAME.
+Correo (Supabase SMTP): smtp.gmail.com:465, usuario alonso@gmrlabs.cl con contraseña de aplicación "Flota Supabase", remitente notificaciones@gmrlabs.cl. Site URL de Supabase Auth: https://flota.gmrlabs.cl.
 msminflota.github.io NO lleva dominio propio: sigue sirviendo la app y la página salta sola a la nueva dirección (`irADireccionNueva`) cuando no hay checks pendientes.
