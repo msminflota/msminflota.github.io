@@ -30,3 +30,21 @@ Así nadie puede crearse una cuenta por su cuenta; solo los administradores desd
 ## 5. Clave pública de la app
 **Project Settings > API Keys**: copia la **publishable key** (o la **anon public**). Esa clave es pública y está hecha para ir en la app.
 Nunca compartas la **secret** ni la **service_role**.
+
+## 6. Correos del check list (copia al conductor y alarma de mantención)
+La función `avisos-check` la llama la app cada vez que se guarda un check:
+- **Copia al conductor**: le llega un resumen y el PDF del check, si su usuario tiene correo (los usuarios sin correo no reciben copia).
+- **Alarma a los administradores**: si a la camioneta le faltan **1.000 km o menos** para la mantención, o ya la pasó, les llega un aviso a todos los administradores activos con correo.
+
+Pasos:
+1. **Contraseña de aplicación**: en https://myaccount.google.com/apppasswords (cuenta alonso@gmrlabs.cl) crea una llamada `Flota avisos` y copia las 16 letras.
+2. Supabase > **Edge Functions** > **Secrets** > agrega tres:
+   - `SMTP_USER` = `alonso@gmrlabs.cl`
+   - `SMTP_PASS` = las 16 letras (sin espacios)
+   - `SMTP_FROM` = `notificaciones@gmrlabs.cl`
+3. Supabase > **Edge Functions** > Deploy a new function > **Via Editor**.
+   - Nombre: `avisos-check` (exacto).
+   - Borra el ejemplo, pega todo `functions/avisos-check/index.ts` > **Deploy**.
+4. En la función > **Details** (o Settings): desactiva **Verify JWT** (igual que `admin-usuarios`) y guarda.
+
+Si la función no está o falla, el check se guarda igual; solo no salen los correos.
