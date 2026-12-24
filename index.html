@@ -206,7 +206,8 @@ tbody tr:hover td{background:var(--surface-2)}
 .rc.rc-pdf{grid-template-columns:auto 1fr auto auto}
 .kpis.kpis-4{grid-template-columns:repeat(4,minmax(0,1fr))} .kpi.k-fija{cursor:default;pointer-events:none} .kpi .k-v small{font-size:1rem;color:var(--muted)}
 @media (max-width:720px){.kpis.kpis-4{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis.kpis-4>:last-child{grid-column:auto}}
-.dias{display:flex;gap:2px} .dias i{width:9px;height:18px;border-radius:2px;background:var(--none-soft);flex:none} .dias i.si{background:var(--ok)}
+.dias{display:flex;gap:2px} .dias i{width:9px;height:18px;border-radius:2px;background:var(--none-soft);flex:none} .dias i.si{background:var(--ok)} .dias i.fut{opacity:.35} .dias.sem i{width:6px}
+.sem-h{display:flex;gap:8px;align-items:baseline;padding:12px 0 4px;border-bottom:2px solid var(--line);font-size:.9rem} .sem-h span:last-child{margin-left:auto;font-size:.82rem;color:var(--muted)}
 .login form{width:min(400px,100%);display:flex;flex-direction:column;gap:14px;padding:24px}
 a.btn{text-decoration:none;color:inherit;display:inline-flex;align-items:center}
 .who .btn{padding:4px 9px}
@@ -293,7 +294,7 @@ const S = {
   token: null, user: null, admin: false,
   flota: {}, flotaReady: false, checks: [], usuarios: [], planilla: "",
   tab: null, filtro: { faena: "", q: "", estado: "todos", foco: "" },
-  cump: { periodo: "7", usuario: "", solo: "" },
+  cump: { modo: "semana", sel: "", usuario: "", solo: "" },
   draft: null, drawer: null, editVeh: null, sent: null, editUser: null, cargando: false
 };
 
@@ -1163,19 +1164,39 @@ async function exportarExcel() {
 
 // ---------- Vista admin: Conductores (cumplimiento del check list) ----------
 const diaKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const PERIODOS = [["hoy","Hoy"],["7","7 días"],["30","30 días"],["mes","Este mes"],["mesant","Mes anterior"]];
-function rangoPeriodo(p) {
-  const h = hoy(); let desde = new Date(h), hasta = new Date(h);
-  if (p === "7") desde.setDate(h.getDate() - 6);
-  else if (p === "30") desde.setDate(h.getDate() - 29);
-  else if (p === "mes") desde = new Date(h.getFullYear(), h.getMonth(), 1);
-  else if (p === "mesant") { desde = new Date(h.getFullYear(), h.getMonth() - 1, 1); hasta = new Date(h.getFullYear(), h.getMonth(), 0); }
+const lunesDe = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - (x.getDay() + 6) % 7); return x; };
+// Semana del año según norma ISO (la que usa Chile): de lunes a domingo; la semana 1 es la que tiene el primer jueves
+const semanaISO = d => { const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); t.setUTCDate(t.getUTCDate() + 3 - (t.getUTCDay() + 6) % 7);
+  const a = t.getUTCFullYear(); return { a, n: Math.floor((t - Date.UTC(a, 0, 1)) / 6048e5) + 1 }; };
+const mesCorto = d => d.toLocaleDateString("es-CL", { month: "short" }).replace(".", "");
+const nomSemana = lun => { const dom = new Date(lun); dom.setDate(dom.getDate() + 6); const { a, n } = semanaISO(lun);
+  return { n, a, txt: `Semana ${n}`, rango: `${lun.getDate()}${lun.getMonth() !== dom.getMonth() ? " " + mesCorto(lun) : ""} al ${dom.getDate()} ${mesCorto(dom)}` }; };
+const MODOS = [["semana","Semana"],["mes","Mes"],["anio","Año"]];
+function opcionesPeriodo(modo) {
+  const h = hoy(), out = [];
+  if (modo === "semana") { const l = lunesDe(h); for (let i = 0; i < 53; i++) { const w = nomSemana(l), act = semanaISO(h).a;
+    out.push([diaKey(l), `${w.txt}${w.a !== act ? " de " + w.a : ""} · ${w.rango}${i === 0 ? " (actual)" : ""}`]); l.setDate(l.getDate() - 7); } }
+  else if (modo === "mes") for (let i = 0; i < 12; i++) { const d = new Date(h.getFullYear(), h.getMonth() - i, 1);
+    out.push([diaKey(d).slice(0, 7), d.toLocaleDateString("es-CL", { month: "long", year: "numeric" }).replace(/^./, c => c.toUpperCase())]); }
+  else for (let i = 0; i < 3; i++) out.push([String(h.getFullYear() - i), String(h.getFullYear() - i)]);
+  return out;
+}
+function rangoPeriodo(modo, sel) {
+  const ops = opcionesPeriodo(modo); if (!ops.some(o => o[0] === sel)) sel = ops[0][0];
+  let desde, hasta, corto, titulo, archivo;
+  if (modo === "semana") { desde = parseD(sel); hasta = new Date(desde); hasta.setDate(hasta.getDate() + 6);
+    const w = nomSemana(desde); corto = `la semana ${w.n}`; titulo = `${w.txt} · ${w.rango} ${w.a}`; archivo = `semana-${w.n}-${w.a}`; }
+  else if (modo === "mes") { desde = parseD(sel + "-01"); hasta = new Date(desde.getFullYear(), desde.getMonth() + 1, 0);
+    corto = desde.toLocaleDateString("es-CL", { month: "long" }); titulo = ops.find(o => o[0] === sel)[1]; archivo = sel; }
+  else { desde = new Date(+sel, 0, 1); hasta = new Date(+sel, 11, 31); corto = sel; titulo = "Año " + sel; archivo = sel; }
   const dias = []; for (let d = new Date(desde); d <= hasta; d.setDate(d.getDate() + 1)) dias.push(diaKey(d));
+  const semanas = []; for (let l = lunesDe(desde); l <= hasta; l.setDate(l.getDate() + 7)) semanas.push({ k: diaKey(l), ...nomSemana(l) });
   const fin = new Date(hasta); fin.setDate(fin.getDate() + 1);
-  return { desde, hasta, fin, dias };
+  const hk = diaKey(hoy()), diasHoy = dias.filter(d => d <= hk).length;
+  return { sel, desde, hasta, fin, dias, diasHoy, semanas, corto, titulo, archivo, hk };
 }
 function calcularConductores() {
-  const C = S.cump, R = rangoPeriodo(C.periodo);
+  const C = S.cump, R = rangoPeriodo(C.modo, C.sel);
   const clave = r => r.usuario || "~" + normUser(r.conductor);
   const gente = {};
   const persona = (k, nombre, sap, rol) => gente[k] ||= { k, nombre, sap: sap || "", rol: rol || "conductor", checks: [], ultimo: null };
@@ -1189,7 +1210,8 @@ function calcularConductores() {
   }
   const lista = Object.values(gente).map(p => {
     p.checks.sort((a, b) => b.fecha.localeCompare(a.fecha));
-    p.dias = {}; for (const r of p.checks) { const d = diaKey(new Date(r.fecha)); p.dias[d] = (p.dias[d] || 0) + 1; }
+    p.dias = {}; p.sem = {};
+    for (const r of p.checks) { const f = new Date(r.fecha), d = diaKey(f), w = diaKey(lunesDe(f)); p.dias[d] = (p.dias[d] || 0) + 1; p.sem[w] = (p.sem[w] || 0) + 1; }
     p.nDias = Object.keys(p.dias).length;
     p.pats = new Set(p.checks.map(r => r.patente));
     p.fallas = p.checks.filter(r => nFallas(r)).length;
@@ -1211,26 +1233,30 @@ function renderConductores() {
   const base = sel ? [sel] : lista;
   const nChecks = base.reduce((s, p) => s + p.checks.length, 0), conCheck = base.filter(p => p.checks.length).length;
   const fallas = base.reduce((s, p) => s + p.fallas, 0), fat = base.reduce((s, p) => s + p.fatiga, 0);
-  const perTxt = PERIODOS.find(x => x[0] === C.periodo)[1].toLowerCase();
-  const rangoTxt = R.dias.length === 1 ? fmtD(R.dias[0]) : `${fmtD(R.dias[0])} al ${fmtD(R.dias[R.dias.length - 1])}`;
-  const tira = p => R.dias.length < 2 || R.dias.length > 31 ? "" : `<div class="dias" aria-label="${p.nDias} de ${R.dias.length} días con check">${R.dias.map(d => {
-    const n = p.dias[d] || 0; return `<i class="${n ? "si" : ""}" title="${esc(fmtD(d))}: ${n ? n + " check" + (n > 1 ? "s" : "") : "sin check"}"></i>`; }).join("")}</div>`;
+  const porSemana = R.dias.length > 31, colTira = porSemana ? "Semana a semana" : "Día a día";
+  const veces = n => n ? n + " check" + (n > 1 ? "s" : "") : "sin check";
+  const tira = p => porSemana
+    ? `<div class="dias sem" aria-label="checks por semana">${R.semanas.map(w => { const n = p.sem[w.k] || 0;
+        return `<i class="${n ? "si" : w.k > R.hk ? "fut" : ""}" title="${esc(w.txt)} (${esc(w.rango)}): ${veces(n)}"></i>`; }).join("")}</div>`
+    : `<div class="dias" aria-label="${p.nDias} de ${R.diasHoy} días con check">${R.dias.map(d => { const n = p.dias[d] || 0;
+        return `<i class="${n ? "si" : d > R.hk ? "fut" : ""}" title="${esc(fmtD(d))}: ${veces(n)}"></i>`; }).join("")}</div>`;
   const kpi = (id, l, v, sub, cls) => { const t = id ? "button" : "div"; return `<${t} class="kpi k-${cls}${id ? "" : " k-fija"}" ${id ? `data-act="cump-sin" aria-pressed="${C.solo === "sin"}"` : ""}><span class="k-l">${l}</span><span class="k-v">${v}</span><span class="k-s">${sub}</span></${t}>`; };
   const opciones = [...lista].sort((a, b) => a.nombre.localeCompare(b.nombre));
   return `<section class="view">
   <div class="dash-h">
-    <div><h3>Check list por conductor · ${esc(rangoTxt)}</h3><h1>${sel ? esc(sel.nombre) : `${conCheck} de ${base.length} conductores`}</h1></div>
+    <div><h3>Check list por conductor · ${esc(R.titulo)}</h3><h1>${sel ? esc(sel.nombre) : `${conCheck} de ${base.length} conductores`}</h1></div>
     <div class="filters">
       <select id="cu-user" aria-label="Filtrar por usuario"><option value="">Todos los usuarios</option>${opciones.map(p => `<option value="${esc(p.k)}" ${p.k === C.usuario ? "selected" : ""}>${esc(p.nombre)}</option>`).join("")}</select>
-      <span class="seg-f" role="group" aria-label="Período">${PERIODOS.map(([id, n]) => `<button data-act="cump-per" data-p="${id}" aria-pressed="${C.periodo === id}">${n}</button>`).join("")}</span>
+      <span class="seg-f" role="group" aria-label="Ver por">${MODOS.map(([id, n]) => `<button data-act="cump-modo" data-p="${id}" aria-pressed="${C.modo === id}">${n}</button>`).join("")}</span>
+      <select id="cu-per" aria-label="Período">${opcionesPeriodo(C.modo).map(([v, n]) => `<option value="${v}" ${v === R.sel ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
       <button class="btn" data-act="refrescar">Actualizar</button>
       <button class="btn" data-act="cump-xls">Exportar Excel</button>
     </div>
   </div>
   ${incompleto ? `<div class="notice aviso">Solo están cargados los checks desde el ${esc(fmtD(diaKey(new Date(incompleto))))}. Los anteriores no se cuentan aquí.</div>` : ""}
   <div class="kpis kpis-4">
-    ${kpi("", "Checks hechos", nChecks, `en ${esc(perTxt)}`, nChecks ? "ok" : "warn")}
-    ${kpi("", sel ? "Días con check" : "Conductores con check", sel ? `${sel.nDias}<small> / ${R.dias.length}</small>` : conCheck, sel ? "días del período" : `de ${base.length} usuarios`, "acc")}
+    ${kpi("", "Checks hechos", nChecks, `en ${esc(R.corto)}`, nChecks ? "ok" : "warn")}
+    ${kpi("", sel ? "Días con check" : "Conductores con check", sel ? `${sel.nDias}<small> / ${R.diasHoy}</small>` : conCheck, sel ? "días del período hasta hoy" : `de ${base.length} usuarios`, "acc")}
     ${sel ? kpi("", "Último check", esc(sel.est.txt), sel.ultimo ? esc(fmtDT(sel.ultimo.fecha)) : "nunca ha hecho uno", sel.est.cls)
       : kpi("sin", "Sin check en el período", base.length - conCheck, C.solo === "sin" ? "toca para ver todos" : "toca para ver quiénes", base.length - conCheck ? "crit" : "ok")}
     ${kpi("", "Con problemas", fallas, `${fat} con alerta de fatiga`, fallas || fat ? "crit" : "ok")}
@@ -1238,22 +1264,28 @@ function renderConductores() {
   <div class="panel">
     <div class="panel-h"><h2>${sel ? "Resumen" : "Detalle por conductor"}</h2>${!sel && C.solo === "sin" ? `<button class="btn ghost small" data-act="cump-sin">Quitar filtro: sin check</button>` : sel ? "" : `<span class="small muted">toca un nombre para ver sus checks</span>`}</div>
     <div class="tbl-wrap"><table>
-      <thead><tr><th>Conductor</th><th>Último check</th><th>Checks</th><th>Días con check</th><th>Con problemas</th><th>Camionetas</th>${R.dias.length > 1 && R.dias.length <= 31 ? "<th>Día a día</th>" : ""}</tr></thead>
+      <thead><tr><th>Conductor</th><th>Último check</th><th>Checks</th><th>Días con check</th><th>Con problemas</th><th>Camionetas</th><th>${colTira}</th></tr></thead>
       <tbody>${filas.length ? filas.map(p => `<tr data-act="ver-cond" data-u="${esc(p.k)}" style="cursor:pointer">
         <td><div class="cell2"><b>${esc(p.nombre)}</b><small>${p.sap ? "SAP " + esc(p.sap) : p.k.startsWith("~") ? "sin cuenta" : esc(p.k)}${p.rol === "admin" ? " · admin" : ""}</small></div></td>
         <td><div class="cell2">${chip(p.est.cls, p.est.txt)}<small>${p.ultimo ? esc(fmtDT(p.ultimo.fecha)) + " · " + plate(p.ultimo.patente) : ""}</small></div></td>
         <td class="num"><b>${p.checks.length}</b></td>
-        <td class="num">${p.nDias} de ${R.dias.length}</td>
+        <td class="num">${p.nDias} de ${R.diasHoy}</td>
         <td>${p.fallas || p.fatiga ? chip("crit", [p.fallas ? p.fallas + " con falla" : "", p.fatiga ? p.fatiga + " fatiga" : ""].filter(Boolean).join(" · ")) : p.checks.length ? chip("ok", "Ninguno") : "—"}</td>
         <td><div class="cell2"><span class="num">${p.pats.size}</span><small>${[...p.pats].slice(0, 3).map(showPat).map(esc).join(", ")}${p.pats.size > 3 ? "…" : ""}</small></div></td>
-        ${R.dias.length > 1 && R.dias.length <= 31 ? `<td>${tira(p)}</td>` : ""}
+        <td>${tira(p)}</td>
       </tr>`).join("") : `<tr><td colspan="7" class="muted">${C.solo === "sin" ? "Todos hicieron al menos un check en este período." : "No hay conductores todavía."}</td></tr>`}</tbody>
     </table></div>
     <p class="small muted" style="margin:10px 0 0">Último check: verde si fue hoy o ayer, amarillo hasta ${CHECK_VIEJO_DIAS} días, rojo si pasó más tiempo o nunca hizo uno.</p>
   </div>
+  ${!sel && R.semanas.length > 1 ? `<div class="panel"><div class="panel-h"><h2>Por semana del año</h2><span class="small muted">de la más reciente a la más antigua</span></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Semana</th><th>Fechas</th><th>Checks</th><th>Conductores con check</th><th>Sin check</th></tr></thead><tbody>${[...R.semanas].reverse().filter(w => w.k <= R.hk).map(w => {
+      const n = base.reduce((t, p) => t + (p.sem[w.k] || 0), 0), con = base.filter(p => p.sem[w.k]), sin = base.filter(p => !p.sem[w.k]);
+      return `<tr><td><b>${esc(w.txt)}</b></td><td class="muted">${esc(w.rango)}</td><td class="num"><b>${n}</b></td><td class="num">${con.length} de ${base.length}</td>
+        <td>${sin.length ? `<span class="small">${sin.slice(0, 4).map(p => esc(p.nombre)).join(", ")}${sin.length > 4 ? ` y ${sin.length - 4} más` : ""}</span>` : chip("ok", "Todos")}</td></tr>`; }).join("")}</tbody></table></div></div>` : ""}
   ${sel ? `<div class="panel"><div class="panel-h"><h2>Checks de ${esc(sel.nombre)}</h2><button class="btn ghost small" data-act="ver-cond" data-u="">Ver todos los conductores</button></div>
-    ${sel.checks.length ? `<div class="recent">${sel.checks.map(r => { const m = nFallas(r);
-      return `<div class="rc">${plate(r.patente)}<span><span class="num">${esc(fmtDT(r.fecha))} · ${nf(r.km)} km</span><br>${m ? chip("crit", m + " con problema") : chip("ok", "Todo bueno")}${r.fatigaAlerta ? " " + chip("crit", "Fatiga") : ""}${r.obs ? `<br><span class="small muted">${esc(r.obs)}</span>` : ""}</span><button class="btn small" data-act="pdf" data-id="${esc(r.id)}" aria-label="Descargar PDF del check">PDF</button></div>`; }).join("")}</div>`
+    ${sel.checks.length ? `<div class="recent">${sel.checks.map((r, i) => { const m = nFallas(r), w = diaKey(lunesDe(new Date(r.fecha)));
+      const cab = i === 0 || w !== diaKey(lunesDe(new Date(sel.checks[i - 1].fecha))) ? (n => `<div class="sem-h"><b>${esc(n.txt)}</b> <span class="muted">${esc(n.rango)}</span><span>${veces(sel.sem[w])}</span></div>`)(nomSemana(parseD(w))) : "";
+      return cab + `<div class="rc">${plate(r.patente)}<span><span class="num">${esc(fmtDT(r.fecha))} · ${nf(r.km)} km</span><br>${m ? chip("crit", m + " con problema") : chip("ok", "Todo bueno")}${r.fatigaAlerta ? " " + chip("crit", "Fatiga") : ""}${r.obs ? `<br><span class="small muted">${esc(r.obs)}</span>` : ""}</span><button class="btn small" data-act="pdf" data-id="${esc(r.id)}" aria-label="Descargar PDF del check">PDF</button></div>`; }).join("")}</div>`
       : `<p class="muted">No hizo checks en este período.</p>`}</div>` : ""}
   </section>`;
 }
@@ -1263,15 +1295,15 @@ async function exportarConductores() {
   catch { toast("No se pudo cargar el generador de Excel. Revisa tu conexión."); return; }
   const C = S.cump, { R, lista } = calcularConductores();
   const sel = C.usuario && lista.find(p => p.k === C.usuario), gente = sel ? [sel] : lista;
-  const ahora = new Date(), rangoTxt = `${fmtD(R.dias[0])} al ${fmtD(R.dias[R.dias.length - 1])}`;
+  const ahora = new Date(), rangoTxt = `${R.titulo} · ${fmtD(R.dias[0])} al ${fmtD(R.dias[R.dias.length - 1])}`;
   const wb = new ExcelJS.Workbook(); wb.creator = "Flota MSMIN"; wb.created = ahora;
   const C1 = [{ t: "Conductor", w: 26, bold: true }, { t: "SAP", w: 10, al: "center" }, { t: "Checks", w: 9, al: "center", naranjo: true }, { t: "Días con check", w: 10, al: "center" },
-    { t: "Días del período", w: 10, al: "center" }, { t: "Camionetas", w: 30, wrap: true }, { t: "Con falla", w: 9, al: "center" }, { t: "Alerta fatiga", w: 9, al: "center" },
+    { t: "Días del período (hasta hoy)", w: 12, al: "center" }, { t: "Camionetas", w: 30, wrap: true }, { t: "Con falla", w: 9, al: "center" }, { t: "Alerta fatiga", w: 9, al: "center" },
     { t: "Último check", w: 16, fmt: "dd-mm-yyyy hh:mm", al: "center" }, { t: "Estado", w: 12, al: "center" }];
   const ws = wb.addWorksheet("Por conductor", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }], pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
   xlEncabezado(ws, C1.length, "Check list por conductor", `${rangoTxt} · generado el ${ahora.toLocaleString("es-CL", { day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" })}`);
   xlLogos(wb, ws, C1.length); xlCabecera(ws, 4, C1);
-  xlFilas(ws, 5, C1, gente.map(p => [p.nombre, p.sap, { c: p.checks.length ? "ok" : "crit", v: p.checks.length }, p.nDias, R.dias.length, [...p.pats].map(showPat).join(", "),
+  xlFilas(ws, 5, C1, gente.map(p => [p.nombre, p.sap, { c: p.checks.length ? "ok" : "crit", v: p.checks.length }, p.nDias, R.diasHoy, [...p.pats].map(showPat).join(", "),
     p.fallas ? { c: "crit", v: p.fallas } : 0, p.fatiga ? { c: "crit", v: p.fatiga } : 0, p.ultimo ? xlFechaHora(p.ultimo.fecha) : null, { c: p.est.cls, v: p.est.txt }]));
   if (gente.length) ws.autoFilter = { from: { row: 4, column: 1 }, to: { row: 4 + gente.length, column: C1.length } };
   // Hoja 2: una fila por conductor y una columna por día (cantidad de checks)
@@ -1281,19 +1313,27 @@ async function exportarConductores() {
     xlEncabezado(ws2, C2.length, "Checks por día", rangoTxt); xlCabecera(ws2, 4, C2);
     xlFilas(ws2, 5, C2, gente.map(p => [p.nombre, ...R.dias.map(d => p.dias[d] ? { c: "ok", v: p.dias[d] } : { c: "none", v: "" }), p.checks.length]));
   }
+  // Hoja: una fila por conductor y una columna por semana del año
+  if (R.semanas.length > 1) {
+    const C4 = [{ t: "Conductor", w: 26, bold: true }, ...R.semanas.map(w => ({ t: `S${w.n}\n${w.rango}`, w: 9, al: "center" })), { t: "Total", w: 7, al: "center", naranjo: true }];
+    const ws4 = wb.addWorksheet("Por semana", { views: [{ state: "frozen", xSplit: 1, ySplit: 4, showGridLines: false }], pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+    xlEncabezado(ws4, C4.length, "Checks por semana del año", rangoTxt); xlCabecera(ws4, 4, C4); ws4.getRow(4).height = 40;
+    xlFilas(ws4, 5, C4, gente.map(p => [p.nombre, ...R.semanas.map(w => p.sem[w.k] ? { c: "ok", v: p.sem[w.k] } : w.k > R.hk ? "" : { c: "crit", v: 0 }), p.checks.length]));
+  }
   // Hoja 3: los checks del período
   const regs = gente.flatMap(p => p.checks.map(r => [p, r])).sort((a, b) => b[1].fecha.localeCompare(a[1].fecha));
-  const C3 = [{ t: "Fecha", w: 16, fmt: "dd-mm-yyyy hh:mm", al: "center" }, { t: "Conductor", w: 24 }, { t: "Patente", w: 11, bold: true, al: "center" }, { t: "Km", w: 11, fmt: "#,##0", al: "right" },
+  const C3 = [{ t: "Semana", w: 9, al: "center" }, { t: "Fecha", w: 16, fmt: "dd-mm-yyyy hh:mm", al: "center" }, { t: "Conductor", w: 24 }, { t: "Patente", w: 11, bold: true, al: "center" }, { t: "Km", w: 11, fmt: "#,##0", al: "right" },
     { t: "Fatiga", w: 9, al: "center" }, { t: "Resultado", w: 14, al: "center", naranjo: true }, { t: "Ítems con problema", w: 48, wrap: true }];
   const ws3 = wb.addWorksheet("Checks del período", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }], pageSetup: { orientation: "landscape", paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
   xlEncabezado(ws3, C3.length, "Checks del período", `${regs.length} registro${regs.length === 1 ? "" : "s"} · ${rangoTxt}`); xlCabecera(ws3, 4, C3);
   xlFilas(ws3, 5, C3, regs.map(([p, r]) => { const malos = Object.entries(r.items || {}).filter(([, s]) => esFalla(s));
-    return [xlFechaHora(r.fecha), p.nombre, showPat(r.patente), +r.km || null, { c: r.fatigaAlerta ? "crit" : "ok", v: r.fatigaAlerta ? "Riesgo" : "OK" },
+    const w = semanaISO(new Date(r.fecha));
+    return [`S${w.n}`, xlFechaHora(r.fecha), p.nombre, showPat(r.patente), +r.km || null, { c: r.fatigaAlerta ? "crit" : "ok", v: r.fatigaAlerta ? "Riesgo" : "OK" },
       malos.length ? { c: "crit", v: `${malos.length} problema${malos.length > 1 ? "s" : ""}` } : { c: "ok", v: "Todo bueno" }, malos.map(([k, s]) => `${ITEM_NAME[k]} (${ESTADO_TXT[s]})`).join(" · ")]; }));
   const buf = await wb.xlsx.writeBuffer();
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
-  a.download = `conductores-msmin-${diaKey(R.desde)}-al-${diaKey(R.hasta)}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
+  a.download = `conductores-msmin-${R.archivo}.xlsx`; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
@@ -1606,7 +1646,7 @@ document.addEventListener("click", async ev => {
   else if (a === "salir") cerrarSesion();
   else if (a === "ver-clave") { const i = t.parentElement.querySelector("input"); const ver = i.type === "password"; i.type = ver ? "text" : "password"; t.setAttribute("aria-pressed", ver); t.setAttribute("aria-label", ver ? "Ocultar clave" : "Mostrar clave"); }
   else if (a === "csv") exportarExcel();
-  else if (a === "cump-per") { S.cump.periodo = t.dataset.p; render(); }
+  else if (a === "cump-modo") { S.cump.modo = t.dataset.p; S.cump.sel = ""; render(); }
   else if (a === "cump-sin") { S.cump.solo = S.cump.solo === "sin" ? "" : "sin"; render(); }
   else if (a === "ver-cond") { S.cump.usuario = t.dataset.u; S.cump.solo = ""; render(); window.scrollTo(0, 0); }
   else if (a === "cump-xls") exportarConductores();
@@ -1657,6 +1697,7 @@ document.addEventListener("input", async ev => {
 });
 document.addEventListener("change", ev => {
   if (ev.target.id === "flt-faena") { S.filtro.faena = ev.target.value; render(); }
+  if (ev.target.id === "cu-per") { S.cump.sel = ev.target.value; render(); }
   if (ev.target.id === "cu-user") { S.cump.usuario = ev.target.value; S.cump.solo = ""; render(); }
   // El render se difiere: "change" puede dispararse durante el blur de otro render
   if (ev.target.id === "f-patente" || ["f-rt","f-pc","f-ext"].includes(ev.target.id)) { syncDraft(); setTimeout(softRender, 0); }
