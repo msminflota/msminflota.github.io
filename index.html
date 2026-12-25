@@ -422,7 +422,7 @@ const SERVER = {
     const { data, error } = await sb.from("checks").insert(fila).select(CHECK_COLS).single();
     if (error && error.code === "23505") return { ...reg, firma: true }; // ya se había subido en un intento anterior
     if (error) fallo(error);
-    avisosPorCorreo(reg, firma); // copia al conductor y alarma de mantención (en segundo plano)
+    AVISOS.push(avisosPorCorreo(reg, firma)); // copia al conductor y alarma de mantención (en segundo plano)
     return checkDeDb(data, {});
   },
   async getFlota() { return ensureFlota(); },
@@ -452,6 +452,7 @@ const SERVER = {
 // Correos del check: la función avisos-check manda la copia (con el PDF) al conductor y,
 // si a la camioneta le faltan AVISO_KM km o menos para la mantención, una alarma a los administradores.
 // No bloquea ni muestra errores: si falla, el check ya quedó guardado igual.
+const AVISOS = []; // correos en curso: se esperan antes de saltar a la dirección nueva
 async function avisosPorCorreo(reg, firma) {
   try {
     let pdf = "";
@@ -1672,6 +1673,7 @@ async function sincronizar() {
 const DIR_NUEVA = "https://flota.gmrlabs.cl/";
 async function irADireccionNueva() {
   if (location.hostname !== "msminflota.github.io" || pendientes().length || !navigator.onLine) return;
+  await Promise.allSettled(AVISOS); // que no se corten los correos de checks recién subidos
   try {
     const r = await fetch(DIR_NUEVA + "manifest.webmanifest", { cache: "no-store" });
     if (r.ok) location.replace(DIR_NUEVA + location.search + location.hash);

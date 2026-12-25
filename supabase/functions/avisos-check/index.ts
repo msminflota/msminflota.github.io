@@ -80,13 +80,15 @@ Deno.serve(async (req) => {
     const { data: ch } = await admin.from("checks").select("id,fecha,patente,usuario_id,conductor,sap,km,km_mant,combustible,fatiga_alerta,extintor_vence,rev_tec_vence,permiso_vence,obs").eq("id", String(b.id ?? "")).maybeSingle();
     if (!ch) return resp({ error: "No encontré ese check." }, 404);
     if (ch.usuario_id !== quien.user.id) return resp({ error: "Ese check no es tuyo." }, 403);
+    const { data: perfil } = await admin.from("perfiles").select("email,activo").eq("id", ch.usuario_id).maybeSingle();
+    if (!perfil?.activo) return resp({ error: "Tu usuario está desactivado." }, 403);
     // Solo checks recientes (evita reenvíos de checks antiguos)
     if (Date.now() - new Date(ch.fecha).getTime() > 7 * 86400000) return resp({ copia: "antiguo", alarma: false });
 
     const user = Deno.env.get("SMTP_USER"), pass = Deno.env.get("SMTP_PASS");
     if (!user || !pass) return resp({ error: "Faltan los secretos SMTP_USER y SMTP_PASS de la función." }, 500);
     const from = `Flota MSMIN <${Deno.env.get("SMTP_FROM") || user}>`;
-    const smtp = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass } });
+    const smtp = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass }, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000 });
 
     const { data: v } = await admin.from("vehiculos").select("patente,interno,marca,modelo,faena,km_actual,km_prox_mant").eq("patente", ch.patente).maybeSingle();
     const km = Math.max(Number(v?.km_actual) || 0, Number(ch.km) || 0);
@@ -97,9 +99,8 @@ Deno.serve(async (req) => {
     const res: Record<string, unknown> = { copia: "sin_correo", alarma: false };
 
     // 1. Copia al conductor
-    const { data: perfil } = await admin.from("perfiles").select("email").eq("id", ch.usuario_id).maybeSingle();
     const para = correoReal(perfil?.email) || correoReal(quien.user.email);
-    if (para) {
+    if (para) try {
       const pdf = typeof b.pdf === "string" && b.pdf.length < 6_000_000 ? b.pdf.replace(/^data:[^,]*,/, "") : "";
       const cuerpo = `<p style="margin:0 0 14px;font-size:15px;line-height:1.55">Hola ${esc(ch.conductor)}, este es el respaldo de tu check list.${pdf ? " Va adjunto en PDF." : ""}</p>
 ${tabla([
@@ -113,10 +114,10 @@ ${ch.obs ? `<p style="margin:0 0 10px;font-size:14px;line-height:1.5"><b>Observa
       await smtp.sendMail({
         from, to: para, subject: `Copia de tu check list · ${pat(ch.patente)} · ${fechaCL(ch.fecha).slice(0, 10)}`,
         html: plantilla("Copia de tu check list", "#1f3f95", cuerpo),
-        attachments: pdf ? [{ filename: `check-${pat(ch.patente)}-${ch.fecha.slice(0, 10)}.pdf`, content: pdf, encoding: "base64" }] : [],
+        attachments: pdf ? [{ filename: `check-${pat(ch.patente)}-${fechaCL(ch.fecha).slice(0, 10)}.pdf`, content: pdf, encoding: "base64" }] : [],
       });
       res.copia = "enviada";
-    }
+    } catch (e) { res.copia = "error"; res.errorCopia = String((e as Error).message ?? e); console.error("copia", e); }
 
     // 2. Alarma de mantención a los administradores
     if (rest != null && rest <= AVISO_KM) {
@@ -127,7 +128,7 @@ ${ch.obs ? `<p style="margin:0 0 10px;font-size:14px;line-height:1.5"><b>Observa
         if (!e) { const { data: u } = await admin.auth.admin.getUserById(a.id); e = correoReal(u?.user?.email); }
         if (e) correos.add(e);
       }
-      if (correos.size) {
+      if (correos.size) try {
         const vencida = rest < 0;
         const estado = vencida ? `Pasada por ${nf(-rest)} km` : `Faltan ${nf(rest)} km`;
         const cuerpo = `<p style="margin:0 0 14px;font-size:15px;line-height:1.55">${vencida ? "Esta camioneta ya pasó el kilometraje de su mantención." : `A esta camioneta le quedan ${nf(rest)} km o menos para su mantención.`} El dato viene del check list que acaba de hacer ${esc(ch.conductor)}.</p>
@@ -142,7 +143,7 @@ ${tabla([
           html: plantilla(vencida ? "Alarma: mantención vencida" : "Alarma: mantención próxima", vencida ? "#b42318" : "#b54708", cuerpo),
         });
         res.alarma = true;
-      }
+      } catch (e) { res.errorAlarma = String((e as Error).message ?? e); console.error("alarma", e); }
     }
     return resp(res);
   } catch (e) {
