@@ -218,6 +218,10 @@ tbody tr:hover td{background:var(--surface-2)}
 .pt.si{background:var(--ok);color:#fff} .pt.fut{opacity:.35}
 .sem-h{display:flex;gap:8px;align-items:baseline;padding:12px 0 4px;border-bottom:2px solid var(--line);font-size:.9rem} .sem-h span:last-child{margin-left:auto;font-size:.82rem;color:var(--muted)}
 .login form{width:min(400px,100%);display:flex;flex-direction:column;gap:14px;padding:24px}
+#actualizar{position:fixed;inset:0;z-index:9999;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:20px}
+#actualizar .caja{background:var(--surface);color:inherit;border-radius:12px;max-width:380px;width:100%;padding:22px;box-shadow:0 10px 40px rgba(0,0,0,.3);text-align:center}
+#actualizar h3{margin:0 0 8px;font-size:19px}#actualizar p{margin:0 0 16px;line-height:1.45}
+#actualizar .btn{width:100%;padding:12px;font-size:16px;margin-top:8px}
 a.btn{text-decoration:none;color:inherit;display:inline-flex;align-items:center}
 .who .btn{padding:4px 9px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:6px;z-index:30;font-weight:600;max-width:calc(100% - 32px)}
@@ -1805,8 +1809,36 @@ function softRender() {
   render();
   if (f && f !== "flt-q") { const el = document.getElementById(f); if (el && el.focus) el.focus(); }
 }
+// Aviso de actualización: si el servidor tiene una versión distinta a la que está abierta, se ofrece actualizar.
+// La versión es la misma VERSION de sw.js (se sube en cada publicación).
+const APP_VERSION = "flota-v18";
+let avisoActualizar = false;
+async function revisarActualizacion() {
+  if (avisoActualizar || !navigator.onLine || (location.protocol !== "https:" && location.hostname !== "localhost")) return;
+  try {
+    const txt = await fetch("sw.js?v=" + Date.now(), { cache: "no-store" }).then(r => r.ok ? r.text() : "");
+    const m = txt.match(/VERSION\s*=\s*"([^"]+)"/);
+    if (!m || m[1] === APP_VERSION) return;
+    avisoActualizar = true;
+    const conBorrador = S.draft && (S.draft.km || S.draft.firma || Object.keys(S.draft.items || {}).length);
+    const d = document.createElement("div"); d.id = "actualizar";
+    d.innerHTML = `<div class="caja"><h3>Hay una actualización</h3>
+      <p>Hay una versión nueva de la app. Presiona <b>Actualizar</b> para usarla.${conBorrador ? "<br><small>Tienes un check a medio llenar: si actualizas ahora se borra. Puedes enviarlo primero y actualizar después.</small>" : ""}</p>
+      <button class="btn primary" id="act-si">Actualizar</button><button class="btn ghost" id="act-no">Más tarde</button></div>`;
+    document.body.appendChild(d);
+    d.querySelector("#act-no").onclick = () => d.remove();
+    d.querySelector("#act-si").onclick = async () => {
+      d.querySelector("#act-si").textContent = "Actualizando…";
+      try { const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch {}
+      location.reload();
+    };
+  } catch {}
+}
 function start() {
   irADireccionNueva();
+  revisarActualizacion();
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") revisarActualizacion(); });
+  setInterval(revisarActualizacion, 30 * 60000);
   // Enlaces que llegan por correo (recuperar clave o confirmar cuenta)
   const h = new URLSearchParams(location.hash.slice(1));
   const vieneDeEnlace = h.has("access_token");
