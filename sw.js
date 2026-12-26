@@ -1,7 +1,7 @@
 // Service worker de Flota MSMIN: permite abrir la app y hacer el check sin internet.
 // La página se pide primero a la red (para recibir actualizaciones) y si no hay conexión se usa la copia guardada.
 // Las librerías y fuentes se guardan la primera vez y luego se sirven desde el teléfono.
-const VERSION = "flota-v17";
+const VERSION = "flota-v18";
 const PROPIOS = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 // Las librerías van dentro del sitio (lib/): algunas redes corporativas bloquean los CDN externos
 const LIBRERIAS = ["./lib/supabase.min.js", "./lib/jspdf.umd.min.js", "./lib/exceljs.min.js"];
@@ -22,6 +22,7 @@ self.addEventListener("fetch", ev => {
   const req = ev.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
+  if (url.pathname.endsWith("/sw.js")) return; // revisión de versión nueva: siempre a la red
   if (url.hostname.endsWith("supabase.co")) return; // datos: siempre en vivo, la app maneja el modo sin conexión
 
   if (req.mode === "navigate" || (url.origin === location.origin && url.pathname.endsWith(".html"))) {

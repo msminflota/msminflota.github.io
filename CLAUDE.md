@@ -10,7 +10,7 @@ Este repo es PÚBLICO (GitHub Pages): nunca subir claves secretas (service_role,
   primer admin en `2-primer-admin.sql`; registro/borrado en `3-registro-y-borrado.sql`; función `supabase/functions/admin-usuarios/index.ts`.
   Los cambios de SQL o de la función los pega Alonso en Supabase: entrégale el texto y dile dónde pegarlo (ver `supabase/INSTALAR.md`).
 - Roles: conductor (crea y ve sus checks) y administrador (panel, vehículos, usuarios, Excel).
-- `sw.js`: service worker. Subir `VERSION = "flota-vNN"` en cada publicación para que los teléfonos bajen la versión nueva.
+- `sw.js`: service worker. Subir `VERSION = "flota-vNN"` en cada publicación Y poner el mismo valor en `APP_VERSION` de index.html (si no coinciden, la app muestra el aviso "Hay una actualización" sin parar).
 - `lib/`: supabase-js 2.45.4, jsPDF 2.5.1 y ExcelJS 4.4.0 copiados dentro del sitio (las redes de Codelco pueden bloquear CDN externos). No leerlos.
 - `correos/`: plantillas de correo de Supabase Auth (se pegan a mano, ver `correos/COMO-PEGAR.md`).
 
