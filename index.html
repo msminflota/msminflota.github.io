@@ -579,6 +579,8 @@ function renderWho() {
   $("#who").innerHTML = `<span>${esc(S.user.nombre || S.user.usuario)}</span><span class="role">${S.admin ? "Administrador" : "Conductor"}</span>
     <button class="btn ghost small" data-act="mi-clave">Clave</button><button class="btn ghost small" data-act="salir">Salir</button>`;
 }
+// El aviso "Instala la app" solo en celulares y tablets, no en el computador
+const ES_CELULAR = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && matchMedia("(pointer: coarse)").matches);
 function renderAvisos() {
   let box = $("#avisos"); if (!box) { box = document.createElement("div"); box.id = "avisos"; box.className = "wrap"; $("#app").before(box); }
   const n = S.user ? pendientes().filter(p => p.usuario === S.user.usuario).length : 0;
@@ -586,7 +588,7 @@ function renderAvisos() {
   box.innerHTML = [
     S.offline || !navigator.onLine ? `<div class="notice aviso">Sin conexión. Puedes hacer el check igual: se guarda en el teléfono y se envía solo cuando vuelva la señal.${n ? ` <b>${n} por enviar.</b>` : ""}</div>`
       : n ? `<div class="notice aviso">${n} check${n > 1 ? "s" : ""} guardado${n > 1 ? "s" : ""} sin conexión. <button class="linkbtn" data-act="sync">Enviar ahora</button></div>` : "",
-    S.instalar ? `<div class="notice aviso aviso-inst"><span>Instala la app en tu teléfono para abrirla con un toque, incluso sin internet.</span><button class="btn primary small" data-act="instalar">Instalar app</button></div>` : "",
+    S.instalar && ES_CELULAR ? `<div class="notice aviso aviso-inst"><span>Instala la app en tu teléfono para abrirla con un toque, incluso sin internet.</span><button class="btn primary small" data-act="instalar">Instalar app</button></div>` : "",
     ios ? `<div class="notice aviso aviso-inst"><span>Para instalar en iPhone: toca <b>Compartir</b> y luego <b>Agregar a inicio</b>.</span><button class="btn ghost small" data-act="ios-ok">Entendido</button></div>` : ""
   ].join("");
 }
@@ -1811,7 +1813,7 @@ function softRender() {
 }
 // Aviso de actualización: si el servidor tiene una versión distinta a la que está abierta, se ofrece actualizar.
 // La versión es la misma VERSION de sw.js (se sube en cada publicación).
-const APP_VERSION = "flota-v19";
+const APP_VERSION = "flota-v20";
 let avisoActualizar = false;
 async function revisarActualizacion() {
   if (avisoActualizar || !navigator.onLine || (location.protocol !== "https:" && location.hostname !== "localhost")) return;
