@@ -90,7 +90,12 @@ Deno.serve(async (req) => {
     const from = `Flota MSMIN <${Deno.env.get("SMTP_FROM") || user}>`;
     const smtp = nodemailer.createTransport({ host: "smtp.gmail.com", port: 465, secure: true, auth: { user, pass }, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000 });
 
-    const { data: v } = await admin.from("vehiculos").select("patente,interno,marca,modelo,faena,km_actual,km_prox_mant").eq("patente", ch.patente).maybeSingle();
+    // Una sola vez por check: se reclama el envío de forma atómica (columna checks.avisado, ver 4-avisos-correo.sql)
+    const { data: reclamo, error: eRec } = await admin.from("checks").update({ avisado: new Date().toISOString() }).eq("id", ch.id).is("avisado", null).select("id");
+    if (eRec) throw eRec;
+    if (!reclamo?.length) return resp({ copia: "ya_enviado", alarma: false });
+
+    const { data: v } = await admin.from("vehiculos").select("patente,interno,marca,modelo,faena,km_actual,km_prox_mant,alarma_mant").eq("patente", ch.patente).maybeSingle();
     const km = Math.max(Number(v?.km_actual) || 0, Number(ch.km) || 0);
     const prox = Number(v?.km_prox_mant) > 0 ? Number(v!.km_prox_mant) : Number(ch.km_mant) > 0 ? Number(ch.km_mant) : null;
     const rest = prox == null ? null : prox - km;
@@ -117,7 +122,9 @@ ${ch.obs ? `<p style="margin:0 0 10px;font-size:14px;line-height:1.5"><b>Observa
         attachments: pdf ? [{ filename: `check-${pat(ch.patente)}-${fechaCL(ch.fecha).slice(0, 10)}.pdf`, content: pdf, encoding: "base64" }] : [],
       });
       res.copia = "enviada";
-    } catch (e) { res.copia = "error"; res.errorCopia = String((e as Error).message ?? e); console.error("copia", e); }
+    } catch (e) { res.copia = "error"; res.errorCopia = String((e as Error).message ?? e); console.error("copia", e);
+      await admin.from("checks").update({ avisado: null }).eq("id", ch.id); // que un reintento pueda mandarla (la alarma tiene su propio candado)
+    }
 
     // 2. Alarma de mantención a los administradores
     if (rest != null && rest <= AVISO_KM) {
@@ -128,8 +135,17 @@ ${ch.obs ? `<p style="margin:0 0 10px;font-size:14px;line-height:1.5"><b>Observa
         if (!e) { const { data: u } = await admin.auth.admin.getUserById(a.id); e = correoReal(u?.user?.email); }
         if (e) correos.add(e);
       }
-      if (correos.size) try {
-        const vencida = rest < 0;
+      // Una vez por camioneta y etapa (próxima / vencida) para el mismo km de mantención
+      const vencida = rest < 0;
+      const clave = `${prox}-${vencida ? "v" : "p"}`;
+      let reclamada = false;
+      if (correos.size && v && v.alarma_mant !== clave) {
+        const { data: r } = await admin.from("vehiculos").update({ alarma_mant: clave }).eq("patente", v.patente)
+          .or(`alarma_mant.is.null,alarma_mant.neq.${clave}`).select("patente");
+        reclamada = !!r?.length;
+      }
+      if (!reclamada) res.alarma = correos.size ? "ya_avisada" : "sin_admins";
+      else try {
         const estado = vencida ? `Pasada por ${nf(-rest)} km` : `Faltan ${nf(rest)} km`;
         const cuerpo = `<p style="margin:0 0 14px;font-size:15px;line-height:1.55">${vencida ? "Esta camioneta ya pasó el kilometraje de su mantención." : `A esta camioneta le quedan ${nf(rest)} km o menos para su mantención.`} El dato viene del check list que acaba de hacer ${esc(ch.conductor)}.</p>
 ${tabla([
@@ -143,7 +159,11 @@ ${tabla([
           html: plantilla(vencida ? "Alarma: mantención vencida" : "Alarma: mantención próxima", vencida ? "#b42318" : "#b54708", cuerpo),
         });
         res.alarma = true;
-      } catch (e) { res.errorAlarma = String((e as Error).message ?? e); console.error("alarma", e); }
+      } catch (e) {
+        res.errorAlarma = String((e as Error).message ?? e); console.error("alarma", e);
+        // No salió: se deja como estaba para que el próximo check lo intente de nuevo
+        await admin.from("vehiculos").update({ alarma_mant: v!.alarma_mant ?? null }).eq("patente", v!.patente).eq("alarma_mant", clave);
+      }
     }
     return resp(res);
   } catch (e) {

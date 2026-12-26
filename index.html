@@ -424,7 +424,7 @@ const SERVER = {
     const fila = { id: reg.id, fecha: reg.fecha, patente: reg.patente, conductor: reg.conductor, sap: reg.sap || "", km: reg.km, km_mant: reg.kmMant, combustible: reg.combustible,
       items: reg.items, fatiga: reg.fatiga, fatiga_alerta: !!reg.fatigaAlerta, extintor_vence: reg.extintorVence || null, rev_tec_vence: reg.revTecVence || null, permiso_vence: reg.permisoVence || null, interno: reg.interno || "", marca: reg.marca || "", vehiculo: reg.vehiculo || "", obs: reg.obs || "", firma };
     const { data, error } = await sb.from("checks").insert(fila).select(CHECK_COLS).single();
-    if (error && error.code === "23505") return { ...reg, firma: true }; // ya se había subido en un intento anterior
+    if (error && error.code === "23505") { AVISOS.push(avisosPorCorreo(reg, firma)); return { ...reg, firma: true }; } // ya se había subido en un intento anterior (la función no repite correos)
     if (error) fallo(error);
     AVISOS.push(avisosPorCorreo(reg, firma)); // copia al conductor y alarma de mantención (en segundo plano)
     return checkDeDb(data, {});
@@ -1811,7 +1811,7 @@ function softRender() {
 }
 // Aviso de actualización: si el servidor tiene una versión distinta a la que está abierta, se ofrece actualizar.
 // La versión es la misma VERSION de sw.js (se sube en cada publicación).
-const APP_VERSION = "flota-v18";
+const APP_VERSION = "flota-v19";
 let avisoActualizar = false;
 async function revisarActualizacion() {
   if (avisoActualizar || !navigator.onLine || (location.protocol !== "https:" && location.hostname !== "localhost")) return;

@@ -48,3 +48,7 @@ Pasos:
 4. En la función > **Details** (o Settings): desactiva **Verify JWT** (igual que `admin-usuarios`) y guarda.
 
 Si la función no está o falla, el check se guarda igual; solo no salen los correos.
+
+### 6b. Correos una sola vez (26-12-2026)
+Orden obligatorio: **primero** SQL Editor > pega `4-avisos-correo.sql` > Run; **después** re-despliega `avisos-check` (Code > pega el archivo > Deploy updates).
+Si se despliega la función sin correr la SQL, no sale ningún correo.
