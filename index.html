@@ -342,6 +342,9 @@ const fallo = e => { throw new Error((e && e.message) || String(e)); };
 const esErrRed = e => !navigator.onLine || /SIN_RED|Failed to fetch|NetworkError|Load failed|network|fetch failed|abort|AuthRetryableFetchError/i.test((e && (e.message || e.name)) || String(e));
 const leerJSON = (k, def) => { try { return JSON.parse(lsGet(k)) ?? def; } catch { return def; } };
 const pendientes = () => leerJSON("msmin.pendientes", []);
+// Firma del administrador de contrato (ADC): la carga un administrador una vez y sale sola en todos los PDF.
+// Se guarda en Supabase (tabla ajustes, solo usuarios activos) y una copia en el teléfono para el modo sin conexión.
+let FIRMA_ADC = null; // se lee del teléfono más abajo (después de lsGet)
 const guardarPendientes = l => { try { localStorage.setItem("msmin.pendientes", JSON.stringify(l)); } catch { toast("El teléfono no tiene espacio para guardar el check."); } };
 const nuevoId = () => (crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, c => (+c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> +c / 4).toString(16)));
 async function miPerfil() {
@@ -406,6 +409,7 @@ const SERVER = {
     const p = await miPerfil();
     const admin = p.rol === "admin";
     const flota = await ensureFlota();
+    const pFirmaAdc = SERVER.getFirmaAdc(); // en paralelo con los checks
     let usuarios = [], porId = { [p.id]: p };
     if (admin) {
       const { data } = await sb.from("perfiles").select("id,usuario,nombre,sap,rut,email,rol,activo,ultimo_ingreso").order("nombre");
@@ -418,7 +422,7 @@ const SERVER = {
       if (error) fallo(error); ch.push(...data); if (data.length < tramo) break;
     }
     // La firma no viaja en la lista: tiene_firma solo indica si existe
-    return { user: userDePerfil(p), flota, checks: ch.map(r => checkDeDb(r, porId)), usuarios, planilla: "" };
+    return { user: userDePerfil(p), flota, checks: ch.map(r => checkDeDb(r, porId)), usuarios, planilla: "", firmaAdc: await pFirmaAdc };
   },
   async guardarCheck(reg, firma) {
     const fila = { id: reg.id, fecha: reg.fecha, patente: reg.patente, conductor: reg.conductor, sap: reg.sap || "", km: reg.km, km_mant: reg.kmMant, combustible: reg.combustible,
@@ -430,6 +434,23 @@ const SERVER = {
     return checkDeDb(data, {});
   },
   async getFlota() { return ensureFlota(); },
+  // undefined = no se pudo leer (se mantiene la copia del teléfono); null = no hay firma cargada
+  // Primero pregunta solo la fecha del cambio: la imagen se baja únicamente si cambió
+  async getFirmaAdc() {
+    const { data: m, error: e1 } = await sb.from("ajustes").select("actualizado").eq("clave", "firma_adc").maybeSingle();
+    if (e1) { console.warn("Firma ADC", e1.message); return undefined; }
+    if (!m) return null;
+    if (FIRMA_ADC && FIRMA_ADC.img && FIRMA_ADC.actualizado === m.actualizado) return FIRMA_ADC;
+    const { data, error } = await sb.from("ajustes").select("valor,actualizado").eq("clave", "firma_adc").maybeSingle();
+    if (error) { console.warn("Firma ADC", error.message); return undefined; }
+    return data && data.valor && data.valor.img ? { img: data.valor.img, nombre: data.valor.nombre || "", actualizado: data.actualizado } : null;
+  },
+  async guardarFirmaAdc(v) {
+    const { error } = v ? await sb.from("ajustes").upsert({ clave: "firma_adc", valor: { img: v.img, nombre: v.nombre } })
+      : await sb.from("ajustes").delete().eq("clave", "firma_adc");
+    if (error) throw new Error(/ajustes|schema cache|does not exist/i.test(error.message) ? "Falta pegar el SQL 5-firma-adc.sql en Supabase." : error.message);
+    return SERVER.getFirmaAdc();
+  },
   async getFirma(id) { const { data } = await sb.from("checks").select("firma").eq("id", id).maybeSingle(); return data ? data.firma : null; },
   async guardarVehiculo(v, esNuevo) {
     const pat = normPat(v.patente); if (pat.length < 5) throw new Error("Ingresa una patente válida (ej: ABCD12).");
@@ -460,6 +481,7 @@ const AVISOS = []; // correos en curso: se esperan antes de saltar a la direcci�
 async function avisosPorCorreo(reg, firma) {
   try {
     let pdf = "";
+    if (!FIRMA_ADC) { try { const f = await SERVER.getFirmaAdc(); if (f !== undefined) guardarFirmaAdcLocal(f); } catch {} } // conductor que aún no la tenía
     try { const doc = await descargarPDF(reg, { devolver: true, firma }); pdf = doc.output("datauristring"); } catch (e) { console.warn("PDF para el correo", e); }
     const fallas = Object.entries(reg.items || {}).filter(([, s]) => esFalla(s)).map(([k, s]) => `${ITEM_NAME[k] || k} (${ESTADO_TXT[s]})`);
     const { data, error } = await sb.functions.invoke("avisos-check", { body: { id: reg.id, pdf, fallas } });
@@ -492,6 +514,7 @@ const showPat = p => { p = normPat(p); return p.length === 6 ? p.slice(0,4) + "-
 const plate = p => `<span class="plate">${esc(showPat(p))}</span>`;
 const chip = (cls, txt) => `<span class="chip c-${cls}">${esc(txt)}</span>`;
 const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+FIRMA_ADC = leerJSON("msmin.firmaAdc", null);
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 function toast(msg) {
   const b = $("#toastBox"); b.innerHTML = `<div class="toast" role="status">${esc(msg)}</div>`;
@@ -874,20 +897,40 @@ async function descargarPDF(r, opc = {}) {
   if (r.fatigaAlerta) { y += 2; doc.setTextColor(...COL.malo); doc.setFont("helvetica", "bold"); doc.setFontSize(8.5); doc.text("Atención: el conductor marcó una respuesta de riesgo en la encuesta de fatiga.", M, y + 3); doc.setFont("helvetica", "normal"); y += 4; }
   y += 4;
 
-  // Observaciones y firma
-  const obsW = W - 2 * M - 66;
-  doc.setDrawColor(...LN); doc.rect(M, y, obsW, 30); doc.rect(M + obsW + 4, y, 62, 30);
-  doc.setFontSize(7); doc.setTextColor(...GR); doc.text("OBSERVACIONES", M + 2, y + 4); doc.text("FIRMA CONDUCTOR", M + obsW + 6, y + 4);
-  doc.setFontSize(8.5); doc.setTextColor(30, 30, 30); doc.text(doc.splitTextToSize(r.obs || "Sin observaciones.", obsW - 4).slice(0, 6), M + 2, y + 9);
-  if (firma) { try { doc.addImage(firma, "PNG", M + obsW + 8, y + 6, 54, 22); } catch {} }
-  y += 36;
+  // Observaciones
+  doc.setFont("helvetica", "normal"); doc.setFontSize(8.5);
+  const obsL = doc.splitTextToSize(r.obs || "Sin observaciones.", W - 2 * M - 4).slice(0, 6), obsH = 7 + obsL.length * 3.6;
+  // Si observaciones + firmas + resumen no caben sobre el pie de página, siguen en una hoja nueva
+  const nMalos = Object.values(r.items || {}).filter(esFalla).length;
+  if (y + obsH + 3 + 34 + (nMalos ? 8 : 0) > 281) { doc.addPage(); y = 16; }
+  doc.setDrawColor(...LN); doc.rect(M, y, W - 2 * M, obsH);
+  doc.setFontSize(7); doc.setTextColor(...GR); doc.text("OBSERVACIONES", M + 2, y + 4);
+  doc.setFontSize(8.5); doc.setTextColor(30, 30, 30); doc.text(obsL, M + 2, y + 8.5);
+  y += obsH + 3;
+  // Firmas: conductor y administrador de contrato (la del ADC sale sola en todos los check)
+  const fw = (W - 2 * M - 4) / 2, fh = 28, adc = opc.firmaAdc || FIRMA_ADC;
+  const imgFirma = (src, x) => { try { const t = /^data:image\/jpe?g/.test(src) ? "JPEG" : "PNG", p = doc.getImageProperties(src), h = 15, w = Math.min(fw - 8, h * p.width / p.height);
+    doc.addImage(src, t, x + (fw - w) / 2, y + 5.5, w, h); } catch {} };
+  doc.setDrawColor(...LN); doc.rect(M, y, fw, fh); doc.rect(M + fw + 4, y, fw, fh);
+  doc.setFontSize(7); doc.setTextColor(...GR); doc.text("FIRMA CONDUCTOR", M + 2, y + 4); doc.text("V°B° ADMINISTRADOR DE CONTRATO (ADC)", M + fw + 6, y + 4);
+  if (firma) imgFirma(firma, M);
+  if (adc && adc.img) imgFirma(adc.img, M + fw + 4);
+  doc.setDrawColor(...GR); doc.setLineWidth(0.2); doc.line(M + 8, y + fh - 6, M + fw - 8, y + fh - 6); doc.line(M + fw + 12, y + fh - 6, M + 2 * fw - 4, y + fh - 6);
+  doc.setFontSize(7.5); doc.setTextColor(30, 30, 30);
+  doc.text(r.conductor || "", M + fw / 2, y + fh - 2.5, { align: "center" });
+  doc.text(adc && adc.img && adc.nombre ? adc.nombre : "Administrador de contrato", M + fw + 4 + fw / 2, y + fh - 2.5, { align: "center" });
+  y += fh + 6;
   const malos = Object.entries(r.items || {}).filter(([, s]) => esFalla(s));
   doc.setFontSize(8); doc.setTextColor(...(malos.length ? COL.malo : COL.ok)); doc.setFont("helvetica", "bold");
   doc.text(malos.length ? `${malos.length} ítem(s) con problema: ` : "Todos los ítems en Bueno o N/A.", M, y);
   if (malos.length) { doc.setFont("helvetica", "normal"); doc.text(doc.splitTextToSize(malos.map(([k, s]) => `${ITEM_NAME[k]} (${ESTADO_TXT[s]})`).join(", "), W - 2 * M - 40).slice(0, 3), M + 40, y); }
-  doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(...GR);
-  doc.text("B = Bueno · M = Malo · N/A = No aplica · F = Falta (equipo obligatorio)", W / 2, 285, { align: "center" });
-  doc.text(`Registro ${r.id || ""} · generado el ${new Date().toLocaleString("es-CL")} · Flota MSMIN`, W / 2, 289, { align: "center" });
+  const nPag = doc.getNumberOfPages();
+  for (let pg = 1; pg <= nPag; pg++) {
+    doc.setPage(pg); doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(...GR);
+    if (pg > 1) doc.text(`Check list ${showPat(r.patente)} · ${r.conductor || ""} · ${r.fecha ? new Date(r.fecha).toLocaleString("es-CL") : ""} · hoja ${pg} de ${nPag}`, M, 10);
+    doc.text("B = Bueno · M = Malo · N/A = No aplica · F = Falta (equipo obligatorio)", W / 2, 285, { align: "center" });
+    doc.text(`Registro ${r.id || ""} · generado el ${new Date().toLocaleString("es-CL")} · Flota MSMIN${nPag > 1 ? ` · hoja ${pg} de ${nPag}` : ""}`, W / 2, 289, { align: "center" });
+  }
   if (opc.devolver) return doc;
   const f = (r.fecha || new Date().toISOString()).slice(0, 10);
   doc.save(`check-${showPat(r.patente)}-${f}.pdf`);
@@ -1587,7 +1630,8 @@ async function ingresar() {
 function cerrarSesion(expirada) {
   if (S.token && !expirada) llamar("logout", S.token).catch(() => {});
   S.token = null; S.user = null; S.admin = false; S.checks = []; S.flota = {}; S.flotaReady = false; S.usuarios = []; S.draft = null; S.sent = null;
-  try { localStorage.removeItem("msmin.token"); localStorage.removeItem("msmin.cache"); } catch {}
+  try { localStorage.removeItem("msmin.token"); localStorage.removeItem("msmin.cache"); localStorage.removeItem("msmin.firmaAdc"); } catch {}
+  FIRMA_ADC = null; S.adcNueva = null; S.adcNombre = undefined; S.adcConfirmar = false;
   render(); if (expirada) toast("Tu sesión expiró. Vuelve a ingresar.");
 }
 function renderClave() {
@@ -1631,7 +1675,94 @@ function renderUsuarios() {
       <div class="form-foot" style="margin:0"><button class="btn primary" type="submit">${S.editUser ? "Guardar cambios" : "Crear usuario"}</button></div>
     </form>
     <p class="small muted" style="margin:10px 0 0">Los conductores también pueden crear su propia cuenta desde la pantalla de ingreso. Si alguien olvida su clave, puede pedir un enlace a su correo, o puedes asignarle una nueva aquí.</p>
-  </div></div></section>`;
+  </div></div>
+  ${renderFirmaAdc()}</section>`;
+}
+// Firma del administrador de contrato: se carga una vez (foto o escaneo) y sale sola en el PDF de todos los check.
+function renderFirmaAdc() {
+  const f = FIRMA_ADC, nueva = S.adcNueva, ver = nueva || (f && f.img);
+  return `<div class="panel" style="max-width:640px"><div class="panel-h"><h2>Firma del administrador de contrato (ADC)</h2>${f ? chip("ok", "Cargada") : chip("warn", "Sin firma")}</div>
+    <p class="small muted" style="margin-top:0">Esta firma y el nombre salen solos en el recuadro "V°B° Administrador de contrato" del PDF de cada check list (el que se descarga y el que llega por correo).</p>
+    ${ver ? `<div class="firma-box" style="margin-bottom:10px"><img src="${esc(ver)}" alt="Firma del ADC"></div>${nueva ? `<p class="small muted" style="margin:0 0 10px">Vista previa. Presiona Guardar para usarla.</p>` : ""}` : ""}
+    <div class="grid-form" style="grid-template-columns:1fr">
+      <label class="f">Nombre que va bajo la firma<input id="adc-nombre" value="${esc(S.adcNombre ?? (f ? f.nombre : ""))}" placeholder="Ej: Nombre Apellido · ADC MSMIN"></label>
+      <label class="f">Imagen de la firma (foto o escaneo sobre papel blanco)<input id="adc-file" type="file" accept="image/*"></label>
+      <div id="adcErr"></div>
+      <div class="form-foot" style="margin:0">
+        ${f ? `<button type="button" class="btn danger" data-act="adc-quitar">${S.adcConfirmar ? "Confirmar: quitar firma" : "Quitar firma"}</button>` : ""}
+        <button type="button" class="btn primary" data-act="adc-guardar">Guardar</button></div>
+    </div></div>`;
+}
+function guardarFirmaAdcLocal(v) {
+  FIRMA_ADC = v || null;
+  try { v ? localStorage.setItem("msmin.firmaAdc", JSON.stringify(v)) : localStorage.removeItem("msmin.firmaAdc"); } catch {}
+}
+// Limpia la foto: el fondo claro queda transparente, se recorta al trazo y se achica (pesa poco en el PDF y en la base)
+function prepararFirmaAdc(file) {
+  return new Promise((ok, err) => {
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onerror = () => { URL.revokeObjectURL(url); err(new Error("No se pudo leer la imagen. Prueba con una foto JPG o PNG.")); };
+    im.onload = () => {
+      URL.revokeObjectURL(url);
+      const k = Math.min(1, 1200 / im.naturalWidth, 600 / im.naturalHeight);
+      const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+      const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
+      const d = x.getImageData(0, 0, c.width, c.height), p = d.data, W2 = c.width, H2 = c.height;
+      // Brillo de cada punto y del papel alrededor (promedio de una zona grande): así las sombras de la foto no cuentan como tinta
+      const L = new Float32Array(W2 * H2);
+      for (let i = 0, n = 0; i < p.length; i += 4, n++) L[n] = 0.3 * p[i] + 0.59 * p[i + 1] + 0.11 * p[i + 2];
+      const I = new Float64Array((W2 + 1) * (H2 + 1));
+      for (let yy = 0; yy < H2; yy++) for (let xx = 0, fila = 0; xx < W2; xx++) { fila += L[yy * W2 + xx]; I[(yy + 1) * (W2 + 1) + xx + 1] = I[yy * (W2 + 1) + xx + 1] + fila; }
+      const R = Math.max(8, Math.round(Math.min(W2, H2) / 8));
+      const fondo = (xx, yy) => { const a = Math.max(0, xx - R), b = Math.max(0, yy - R), e = Math.min(W2, xx + R + 1), f = Math.min(H2, yy + R + 1);
+        return (I[f * (W2 + 1) + e] - I[b * (W2 + 1) + e] - I[f * (W2 + 1) + a] + I[b * (W2 + 1) + a]) / ((e - a) * (f - b)); };
+      const tinta = new Uint8Array(W2 * H2), borde = Math.round(Math.min(W2, H2) * 0.02);
+      let x0 = W2, y0 = H2, x1 = -1, y1 = -1;
+      for (let yy = 0; yy < H2; yy++) for (let xx = 0; xx < W2; xx++) {
+        const n = yy * W2 + xx, i = n * 4, bg = fondo(xx, yy), dif = bg - L[n];
+        // tinta = bastante más oscura que su papel (y no en el borde de la foto, donde suele haber mesa o sombra)
+        if (dif < 35 || L[n] > 200 || xx < borde || yy < borde || xx >= W2 - borde || yy >= H2 - borde) { p[i + 3] = 0; continue; }
+        tinta[n] = 1; p[i] = 20; p[i + 1] = 30; p[i + 2] = 90; p[i + 3] = Math.min(255, Math.round(dif * 3));
+      }
+      // Agrupa la tinta en manchas: se borran los puntos sueltos y lo que toca el borde de la foto (mesa, sombras, dedos)
+      const grupo = new Int32Array(W2 * H2), pila = [];
+      for (let n0 = 0; n0 < W2 * H2; n0++) {
+        if (!tinta[n0] || grupo[n0]) continue;
+        const px = []; let toca = false; pila.push(n0); grupo[n0] = 1;
+        while (pila.length) {
+          const n = pila.pop(), xx = n % W2, yy = (n / W2) | 0; px.push(n);
+          if (xx <= borde + 1 || yy <= borde + 1 || xx >= W2 - borde - 2 || yy >= H2 - borde - 2) toca = true;
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const a = xx + dx, b = yy + dy; if (a < 0 || b < 0 || a >= W2 || b >= H2) continue;
+            const m = b * W2 + a; if (tinta[m] && !grupo[m]) { grupo[m] = 1; pila.push(m); }
+          }
+        }
+        if (toca || px.length < 12) { for (const n of px) p[n * 4 + 3] = 0; continue; }
+        for (const n of px) { const xx = n % W2, yy = (n / W2) | 0; if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (yy < y0) y0 = yy; if (yy > y1) y1 = yy; }
+      }
+      if (x1 < 0) return err(new Error("No se ve la firma en la imagen. Usa tinta oscura sobre papel blanco."));
+      x.putImageData(d, 0, 0);
+      const m = 6; x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m); x1 = Math.min(c.width - 1, x1 + m); y1 = Math.min(c.height - 1, y1 + m);
+      const w = x1 - x0 + 1, h = y1 - y0 + 1, k2 = Math.min(1, 600 / w, 200 / h);
+      const o = document.createElement("canvas"); o.width = Math.max(1, Math.round(w * k2)); o.height = Math.max(1, Math.round(h * k2));
+      o.getContext("2d").drawImage(c, x0, y0, w, h, 0, 0, o.width, o.height);
+      ok(o.toDataURL("image/png"));
+    };
+    im.src = url;
+  });
+}
+async function guardarAdc(quitar) {
+  const err = m => { const b = $("#adcErr"); if (b) b.innerHTML = `<div class="notice err">${esc(m)}</div>`; };
+  let v = null;
+  if (!quitar) {
+    const img = S.adcNueva || (FIRMA_ADC && FIRMA_ADC.img), nombre = ($("#adc-nombre").value || "").trim();
+    if (!img) return err("Primero elige la imagen de la firma.");
+    if (!nombre) return err("Escribe el nombre que va bajo la firma.");
+    v = { img, nombre };
+  }
+  try { const r = await api("guardarFirmaAdc", v); guardarFirmaAdcLocal(r === undefined ? v : r); S.adcNueva = null; S.adcNombre = undefined; S.adcConfirmar = false;
+    toast(quitar ? "Firma del ADC quitada" : "Firma del ADC guardada: sale en todos los PDF"); render(); }
+  catch (e) { err("No se pudo guardar: " + e.message); }
 }
 async function guardarUser() {
   const u = { nombre: $("#u-nombre").value.trim(), usuario: $("#u-usuario").value.trim().toLowerCase(), rut: $("#u-rut").value.trim().toUpperCase().replace(/\./g, ""), rol: $("#u-rol").value, sap: $("#u-sap").value.trim(), clave: $("#u-clave").value.trim(),
@@ -1650,6 +1781,7 @@ async function cargar(silencioso) {
   try {
     const d = await api("getData");
     S.user = d.user; S.admin = !!d.user.admin; S.flota = d.flota || {}; S.checks = d.checks || []; S.usuarios = d.usuarios || []; S.planilla = d.planilla || "";
+    if (d.firmaAdc !== undefined) guardarFirmaAdcLocal(d.firmaAdc);
     S.flotaReady = true; S.offline = false; guardarCache(); elegirTab(); softRender();
     if (pendientes().length) setTimeout(sincronizar, 500);
   } catch (e) {
@@ -1693,7 +1825,7 @@ document.addEventListener("click", async ev => {
   const t = ev.target.closest("[data-tab],[data-item],[data-fat],[data-act],[data-foco],[data-estado],[data-veh],[data-auth]");
   if (!t) return;
   if (t.dataset.auth) { S.authModo = t.dataset.auth; S.authAviso = null; render(); return; }
-  if (t.dataset.tab) { S.tab = t.dataset.tab; lsSet("msmin.tab", S.tab); S.editUser = null; S.drawer = null; render(); window.scrollTo(0, 0); return; }
+  if (t.dataset.tab) { S.adcConfirmar = false; S.tab = t.dataset.tab; lsSet("msmin.tab", S.tab); S.editUser = null; S.drawer = null; render(); window.scrollTo(0, 0); return; }
   if (t.dataset.item) {
     syncDraft(); S.draft.items[t.dataset.item] = t.dataset.val;
     t.parentElement.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b === t));
@@ -1740,6 +1872,8 @@ document.addEventListener("click", async ev => {
     try { S.flota = await api("eliminarVehiculo", t.dataset.pat); toast(`${showPat(t.dataset.pat)} eliminada`); S.editVeh = null; S.confirmDel = null; render(); } catch (e) { toast("No se pudo eliminar: " + e.message); }
   }
   else if (a === "bulk") importar();
+  else if (a === "adc-guardar") guardarAdc(false);
+  else if (a === "adc-quitar") { if (!S.adcConfirmar) { S.adcNombre = $("#adc-nombre").value; S.adcConfirmar = true; render(); return; } guardarAdc(true); }
 });
 // Recordar qué semanas están abiertas (el evento toggle no burbujea: se escucha en captura)
 document.addEventListener("toggle", ev => { const d = ev.target; if (d.matches && d.matches("details.semx")) (S.cump.abiertas ||= {})[d.dataset.sem] = d.open; }, true);
@@ -1774,6 +1908,11 @@ document.addEventListener("input", async ev => {
 });
 document.addEventListener("change", ev => {
   if (ev.target.id === "flt-faena") { S.filtro.faena = ev.target.value; render(); }
+  if (ev.target.id === "adc-file" && ev.target.files[0]) {
+    S.adcNombre = $("#adc-nombre").value;
+    const archivo = ev.target.files[0]; ev.target.value = ""; // permite volver a elegir el mismo archivo
+    prepararFirmaAdc(archivo).then(img => { S.adcNueva = img; render(); }, e => { const b = $("#adcErr"); if (b) b.innerHTML = `<div class="notice err">${esc(e.message)}</div>`; });
+  }
   if (ev.target.id === "cu-est") { S.cump.est = ev.target.value; render(); }
   if (ev.target.id === "cu-pat") { S.cump.pat = ev.target.value; render(); }
   if (ev.target.id === "cu-per") { S.cump.sel = ev.target.value; render(); }
@@ -1813,7 +1952,7 @@ function softRender() {
 }
 // Aviso de actualización: si el servidor tiene una versión distinta a la que está abierta, se ofrece actualizar.
 // La versión es la misma VERSION de sw.js (se sube en cada publicación).
-const APP_VERSION = "flota-v20";
+const APP_VERSION = "flota-v21";
 let avisoActualizar = false;
 async function revisarActualizacion() {
   if (avisoActualizar || !navigator.onLine || (location.protocol !== "https:" && location.hostname !== "localhost")) return;
