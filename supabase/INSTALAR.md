@@ -52,3 +52,8 @@ Si la función no está o falla, el check se guarda igual; solo no salen los cor
 ### 6b. Correos una sola vez (26-12-2026)
 Orden obligatorio: **primero** SQL Editor > pega `4-avisos-correo.sql` > Run; **después** re-despliega `avisos-check` (Code > pega el archivo > Deploy updates).
 Si se despliega la función sin correr la SQL, no sale ningún correo.
+
+## 7. Firma del administrador de contrato (ADC) en el PDF (29-12-2026)
+1. SQL Editor > New query > pega `5-firma-adc.sql` > Run (crea la tabla `ajustes`).
+2. En la app, como administrador: pestaña **Usuarios** > recuadro **Firma del administrador de contrato (ADC)** > escribe el nombre, elige la foto de la firma (tinta oscura sobre papel blanco) > **Guardar**.
+3. Desde ahí la firma sale sola en el recuadro "V°B° Administrador de contrato" del PDF de todos los check (descarga y correo).
